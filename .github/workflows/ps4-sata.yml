@@ -1,0 +1,35 @@
+name: kernel-ps4-sata
+on: workflow_dispatch
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Strumenti
+        run: sudo apt-get update && sudo apt-get install -y flex bison bc libelf-dev libssl-dev
+
+      - name: Sorgenti (versioni fisse)
+        run: |
+          get() { git init -q $3; git -C $3 fetch -q --depth 1 https://github.com/$1 $2; git -C $3 checkout -q FETCH_HEAD; }
+          get nkonidaris/ps4-linux-kernal d8cbb8e912f59c352479f1158103e8ce7b6ca8c4 k
+          get rtyker/ps4-linux-baikal 59e64c53e237851dc01eb3b378a79aa3d4d95d37 rt
+
+      - name: Patch e configurazione
+        working-directory: k
+        run: |
+          git apply ../rt/kernel/patches/ahci-baikal-polling-fallback.patch
+          mkdir -p extra_firmware/amdgpu
+          cp ../rt/distro/firmware_gpu/amdgpu/*.bin extra_firmware/amdgpu/
+          cp config .config
+          FW=$(sed -n 's/^CONFIG_EXTRA_FIRMWARE="\(.*\)"/\1/p' .config | sed 's# mrvl/sd8797_uapsta.bin##')
+          scripts/config --set-str EXTRA_FIRMWARE "$FW" -e X86_PS4_BAIKAL --set-str LOCALVERSION "-SATAtest" -d WERROR -d DEBUG_INFO_BTF
+          make olddefconfig
+
+      - name: Compilazione
+        working-directory: k
+        run: make -j$(nproc) KCFLAGS="-march=btver2 -mtune=btver2" bzImage
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bzImage-sata
+          path: k/arch/x86/boot/bzImage
